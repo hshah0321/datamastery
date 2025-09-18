@@ -11,6 +11,9 @@ import GSCInspector from './components/GSCInspector.jsx'
 import SchemaEditor from './components/SchemaEditor.jsx'
 import Sanity from './Sanity.jsx'
 
+// 👇 Base URL for your API (Render/localhost). Set VITE_API_BASE in client/.env or Netlify env.
+const API_BASE = import.meta.env.VITE_API_BASE || ''
+
 export default function App(){
   const [brands, setBrands] = useState([
     { name:'YourBrand', aliases:['Your Brand'] },
@@ -33,9 +36,23 @@ export default function App(){
     setLoading(true); setResults(null)
     try {
       const body = { ...engine, promptTemplate, promptParamsList, brands, categoryKeywords, siteFilters, strictCitations, schemaCfg, demo }
-      const r = await fetch('/api/runSuite', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
-      const data = await r.json(); setResults(data)
-    } catch (e) { setResults({ ok:false, error: e.message })}
+      const r = await fetch(`${API_BASE}/api/runSuite`, {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json' },
+        body: JSON.stringify(body)
+      })
+
+      const ct = r.headers.get('content-type') || ''
+      if (!r.ok || !ct.includes('application/json')) {
+        const text = await r.text()
+        throw new Error(`Run failed: HTTP ${r.status}. First 200 chars: ${text.slice(0,200)}`)
+      }
+
+      const data = await r.json()
+      setResults(data)
+    } catch (e) {
+      setResults({ ok:false, error: e?.message || String(e) })
+    }
     setLoading(false)
   }
 
@@ -44,7 +61,12 @@ export default function App(){
     const lines = [header.join(',')]
     for (const r of rows){
       lines.push([
-        `"${r.brand.replace(/"/g,'""')}"`, r.mentions, r.top3Rate, r.top3CI?.[0] ?? '', r.top3CI?.[1] ?? '', r.avgPosition ?? ''
+        `"${r.brand.replace(/"/g,'""')}"`,
+        r.mentions,
+        r.top3Rate,
+        r.top3CI?.[0] ?? '',
+        r.top3CI?.[1] ?? '',
+        r.avgPosition ?? ''
       ].join(','))
     }
     const blob = new Blob([lines.join('\n')], { type:'text/csv;charset=utf-8;' })
@@ -55,12 +77,29 @@ export default function App(){
   }
 
   const exportPDF = async ()=>{
-    const payload = { title:'GPT Web Ranking Report', results }
-    const r = await fetch('/api/export/pdf', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) })
-    const blob = await r.blob()
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url; a.download = 'gpt-web-report.pdf'; a.click()
+    try {
+      const payload = { title:'GPT Web Ranking Report', results }
+      const r = await fetch(`${API_BASE}/api/export/pdf`, {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json' },
+        body: JSON.stringify(payload)
+      })
+
+      const ct = r.headers.get('content-type') || ''
+      if (!r.ok || !ct.includes('application/pdf')) {
+        const text = await r.text()
+        throw new Error(`PDF export failed: HTTP ${r.status}. First 200 chars: ${text.slice(0,200)}`)
+      }
+
+      const blob = await r.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'gpt-web-report.pdf'
+      a.click()
+    } catch (e){
+      setResults(prev => ({ ...(prev||{}), ok:false, error: e?.message || String(e) }))
+    }
   }
 
   return (
@@ -84,7 +123,8 @@ export default function App(){
           <Grid container spacing={3}>
             <Grid item xs={12} md={7}>
               <Paper variant="outlined" sx={{ p:2 }}>
-                <PromptSuite brands={brands} setBrands={setBrands}
+                <PromptSuite
+                  brands={brands} setBrands={setBrands}
                   promptTemplate={promptTemplate} setPromptTemplate={setPromptTemplate}
                   promptParamsList={promptParamsList} setPromptParamsList={setPromptParamsList}
                   categoryKeywords={categoryKeywords} setCategoryKeywords={setCategoryKeywords}
@@ -104,33 +144,44 @@ export default function App(){
               </Paper>
             </Grid>
             <Grid item xs={12}>
-              <Paper variant="outlined" sx={{ p:2 }}><Results results={results} /></Paper>
+              <Paper variant="outlined" sx={{ p:2 }}>
+                <Results results={results} />
+              </Paper>
             </Grid>
           </Grid>
         )}
 
         {tab===1 && (
-          <Paper variant="outlined" sx={{ p:2 }}><SchemaEditor schemaCfg={schemaCfg} setSchemaCfg={setSchemaCfg} /></Paper>
+          <Paper variant="outlined" sx={{ p:2 }}>
+            <SchemaEditor schemaCfg={schemaCfg} setSchemaCfg={setSchemaCfg} />
+          </Paper>
         )}
 
         {tab===2 && (
           <Paper variant="outlined" sx={{ p:2 }}>
-            <Intervention defaults={{ promptTemplate, promptParamsList, brands, categoryKeywords, siteFilters, strictCitations, schemaCfg, engine }}
-              onCreated={(id)=>{ setExpId(id); setTab(3) }} />
+            <Intervention
+              defaults={{ promptTemplate, promptParamsList, brands, categoryKeywords, siteFilters, strictCitations, schemaCfg, engine }}
+              onCreated={(id)=>{ setExpId(id); setTab(3) }}
+            />
           </Paper>
         )}
 
         {tab===3 && (
-          <Paper variant="outlined" sx={{ p:2 }}><Timeline experimentId={expId} /></Paper>
+          <Paper variant="outlined" sx={{ p:2 }}>
+            <Timeline experimentId={expId} />
+          </Paper>
         )}
 
         {tab===4 && (
-          <Paper variant="outlined" sx={{ p:2 }}><GSCInspector /></Paper>
+          <Paper variant="outlined" sx={{ p:2 }}>
+            <GSCInspector />
+          </Paper>
         )}
 
-        <Box sx={{ my: 4 }}><Divider/>
+        <Box sx={{ my: 4 }}>
+          <Divider/>
           <Typography variant="body2" color="text.secondary" sx={{ mt:2 }}>
-            Flow: measure with GPT(web) → apply changes → (optional) confirm indexing via GSC → re‑measure on 6h/1d/3d/7d/14d → export CSV/PDF for the deck.
+            Flow: measure with GPT(web) → apply changes → (optional) confirm indexing via GSC → re-measure on 6h/1d/3d/7d/14d → export CSV/PDF for the deck.
           </Typography>
           <Box sx={{ mt: 2 }}>
             <Sanity />
