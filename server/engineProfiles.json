@@ -1,0 +1,13 @@
+{
+  "gpt_web": {
+    "type": "gpt_web_search",
+    "notes": "OpenAI Responses API with built-in web_search",
+    "impact_hours": [
+      6,
+      24,
+      72,
+      168,
+      336
+    ]
+  }
+}
